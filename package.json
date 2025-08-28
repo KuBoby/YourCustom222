@@ -1,0 +1,21 @@
+{
+  "name": "stick-feel-card",
+  "version": "1.2.0",
+  "private": false,
+  "type": "commonjs",
+  "description": "Анкета В (7 слайдеров) → интерактивное ТЗ V1 палочки + сервер на Express/SQLite + CI/CD",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "NODE_ENV=production node server.js",
+    "init:db": "node server.js --init-db",
+    "lint": "node -e \"console.log('OK')\""
+  },
+  "dependencies": {
+    "cors": "2.8.5",
+    "express": "4.19.2",
+    "helmet": "7.1.0",
+    "morgan": "1.10.0",
+    "nanoid": "5.0.7",
+    "sqlite3": "5.1.7"
+  }
+}

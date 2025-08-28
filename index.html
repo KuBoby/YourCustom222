@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Анкета В (7× слайдеров) → V1 палочки | Интерактив</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* Роль эксперта → Краткий анализ → Подробный ответ → Практические рекомендации — в этих комментариях.
+Порядок реализации фронта:
+1) Откройте страницу. 7 слайдеров управляют моделями “ощущения → параметры палочки”.
+2) Canvas StickLab визуально меняет длину, толщину, шейку, боёк. Баланс — лёгкий поворот.
+3) Кнопки: пресеты, экспорт/импорт JSON, PDF, отправка на сервер (нужен запущенный Express).
+4) Локальное сохранение state + шаринг состояния через URL-хэш (base64 JSON).
+Производительность: rAF, DPR, минимизация DOM-апдейтов, CSS-переходы, быстрая рисовка без тяжелых blur. */
+
+:root{
+  --bg1:#0b0f1a; --bg2:#0c1324; --bg3:#142448;
+  --text:#eaf1ff; --sub:#9bb0d3;
+  --accent:#7ef9c6; --accent2:#6bb8ff; --warn:#ffb86b;
+  --card:#121a2c; --mut:#25314f; --good:#7df77d;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; font-family:'Inter',system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Helvetica,Arial,sans-serif;
+  color:var(--text);
+  background:
+    radial-gradient(1200px 800px at 12% 8%, rgba(107,184,255,.09), transparent),
+    radial-gradient(1000px 700px at 92% 10%, rgba(126,249,198,.07), transparent),
+    linear-gradient(160deg, var(--bg1), var(--bg2) 60%, #090d16);
+  overflow-x:hidden;
+}
+.header{
+  position:sticky; top:0; z-index:10; backdrop-filter: blur(10px);
+  background:linear-gradient(180deg, rgba(15,20,35,.9), rgba(15,20,35,.55), transparent);
+  border-bottom:1px solid rgba(80,110,180,.25);
+}
+.container{max-width:1100px; margin:0 auto; padding:20px}
+h1{margin:8px 0 4px; font-size:28px; font-weight:800; letter-spacing:.3px}
+.sub{color:var(--sub); font-size:14px; margin-bottom:8px}
+.grid{display:grid; grid-template-columns: 1.2fr .8fr; gap:16px}
+@media (max-width:1000px){ .grid{grid-template-columns:1fr} }
+
+.card{
+  background: linear-gradient(180deg, rgba(18,26,44,.92), rgba(12,18,34,.92));
+  border:1px solid rgba(80,110,180,.25);
+  border-radius:16px; padding:14px; box-shadow:0 10px 30px rgba(0,0,0,.25);
+  transition: transform .3s ease, box-shadow .3s ease, border-color .3s ease;
+}
+.card:hover{ transform: translateY(-3px); box-shadow:0 14px 40px rgba(0,0,0,.35); border-color: rgba(126,249,198,.35) }
+.row{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.btnbar{display:flex; gap:8px; flex-wrap:wrap}
+button{
+  background: linear-gradient(180deg, #1b2744, #111a30);
+  color:var(--text); border:1px solid rgba(110,170,255,.35); border-radius:12px;
+  padding:10px 14px; cursor:pointer; transition: transform .1s ease, box-shadow .2s ease, border-color .2s ease;
+}
+button:hover{transform: translateY(-1px); border-color:#7ef9c6; box-shadow:0 6px 20px rgba(126,249,198,.15)}
+button:active{transform: translateY(0)}
+.preset{ background:linear-gradient(180deg, #1f2d4e, #0f1830); border:1px solid rgba(126,249,198,.25) }
+
+.slider-row{display:grid; grid-template-columns: 230px 1fr 56px; gap:10px; align-items:center; margin:10px 0}
+.slider-label{font-weight:600}
+.slider-minmax{display:flex; justify-content:space-between; font-size:12px; color:var(--sub); margin-top:4px}
+.value-pill{
+  min-width:52px; text-align:center; padding:6px 8px; border-radius:10px;
+  background:rgba(110,170,255,.12); border:1px solid rgba(110,170,255,.25); font-weight:700
+}
+input[type="range"]{
+  -webkit-appearance:none; width:100%; height:32px; background:transparent; cursor:pointer
+}
+input[type="range"]::-webkit-slider-runnable-track{
+  height:8px; background:linear-gradient(90deg, #25314f, #1a2341); border-radius:8px; box-shadow: inset 0 1px 2px rgba(0,0,0,.4)
+}
+input[type="range"]::-webkit-slider-thumb{
+  -webkit-appearance:none; width:24px; height:24px; margin-top:-8px; border-radius:50%;
+  background: radial-gradient(circle at 30% 30%, #9affdd, #57d3a7 60%, #189a71);
+  border:2px solid #0c6b51; box-shadow: 0 2px 8px rgba(0,0,0,.5);
+  transition: transform .1s ease;
+}
+input[type="range"]:active::-webkit-slider-thumb{ transform: scale(1.05) }
+input[type="range"]::-moz-range-track{ height:8px; background:#1a2341; border-radius:8px }
+input[type="range"]::-moz-range-thumb{
+  width:24px; height:24px; border-radius:50%; background: #57d3a7; border:2px solid #0c6b51
+}
+
+.canvas-wrap{ position:relative; overflow:hidden; border-radius:16px }
+#lab{
+  display:block; width:100%; height:380px; background:
+    radial-gradient(600px 360px at 20% 20%, rgba(126,249,198,.06), transparent),
+    radial-gradient(500px 320px at 80% 10%, rgba(107,184,255,.07), transparent),
+    linear-gradient(160deg, #0b1122, #0a0f1f);
+  border-radius:16px; border:1px solid rgba(110,170,255,.25)
+}
+
+.badge{
+  display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; font-size:12px;
+  background:rgba(110,170,255,.12); border:1px solid rgba(110,170,255,.3)
+}
+.badge.good{ background:rgba(126,249,198,.12); border-color:rgba(126,249,198,.3)}
+.badge.warn{ background:rgba(255,184,107,.12); border-color:rgba(255,184,107,.35)}
+hr{ border:0; border-top:1px solid rgba(110,170,255,.2); margin:10px 0 }
+.small{ color:var(--sub); font-size:12px }
+.kv{ display:flex; gap:8px; flex-wrap:wrap; margin-top:6px }
+.tag{ padding:4px 8px; background:rgba(126,249,198,.1); border:1px solid rgba(126,249,198,.3); border-radius:999px; font-size:12px }
+
+.footer{
+  display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; color:var(--sub); font-size:12px
+}
+.toast{
+  position:fixed; right:16px; bottom:16px; background:#0f1a2c; border:1px solid rgba(126,249,198,.35);
+  color:#dffef2; padding:10px 12px; border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.4); opacity:0; transform: translateY(10px);
+  transition: all .3s ease; z-index:50
+}
+.toast.show{ opacity:1; transform: translateY(0) }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="container">
+      <h1>Интерактивная карточка ощущений (В)</h1>
+      <div class="sub">7 слайдеров 1–5 → живое ТЗ V1 палочки с анимацией. Пресеты, PDF, JSON, сервер.</div>
+    </div>
+  </div>
+
+  <div class="container grid">
+    <div class="card">
+      <div class="row" style="justify-content:space-between; gap:12px">
+        <div class="btnbar">
+          <button class="preset" data-preset="jazz">Jazz</button>
+          <button class="preset" data-preset="pop">Pop</button>
+          <button class="preset" data-preset="rock">Rock</button>
+          <button class="preset" data-preset="metal">Metal</button>
+        </div>
+        <div class="btnbar">
+          <button id="exportJson">Экспорт JSON</button>
+          <button id="importJson">Импорт JSON</button>
+          <button id="saveServer">Отправить заявку</button>
+          <button id="makePdf">Сгенерировать PDF ТЗ</button>
+        </div>
+      </div>
+      <hr>
+      <div id="sliders"></div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:4px 0 6px">StickLab — визуализация палочки</h3>
+      <div class="canvas-wrap">
+        <canvas id="lab"></canvas>
+      </div>
+      <div class="kv" id="badges"></div>
+      <hr>
+      <div id="summary"></div>
+      <div class="small">Подсказка: сдвигайте слайдеры — длина/диаметр/шейка/боёк и баланс обновляются в реальном времени.</div>
+    </div>
+  </div>
+
+  <div class="container footer">
+    <div>Статус: <span id="status" class="badge">Готово</span></div>
+    <div class="small">Версия 1.2.0 • Локальное сохранение + шаринг через URL-хэш</div>
+  </div>
+
+  <div id="toast" class="toast">Сохранено</div>
+
+  <!-- Библиотеки для PDF -->
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha256-QfBx3nBOKN7hB9IhJf0b1KHTN6z9rJYFZQ5w9hq3n9U=" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" integrity="sha256-7qkHq50qkQqUoCdM7Cz8uQzZ2Hh0mWv9m2d3G9j7v3M=" crossorigin="anonymous"></script>
+
+<script>
+/* ====== ДАННЫЕ И UI (7 слайдеров) ====== */
+const QUESTIONS=[
+  {key:"loudness",  title:"Общая громкость сетов", left:"Тихо", right:"Очень громко"},
+  {key:"grip",      title:"Где держите палочку (глубина хвата)", left:"Ближе к хвосту", right:"Глубокий (дальний вылет)"},
+  {key:"balance",   title:"Ощущение баланса", left:"К руке (хвост)", right:"К носу (боёк)"},
+  {key:"priority",  title:"Приоритет сейчас", left:"Скорость/лёгкость", right:"Плотность «мясо»"},
+  {key:"rebound",   title:"Отскок (пружинность)", left:"Меньше отскока", right:"Максимальный отскок"},
+  {key:"brightness",title:"Яркость/читаемость на райде", left:"Мягче/темнее", right:"Ярче/атакующе"},
+  {key:"surface",   title:"Ощущение поверхности (цепкость)", left:"Очень гладко", right:"Макс. цепко/мат"}
+];
+const DEFAULTS = Object.fromEntries(QUESTIONS.map(q=>[q.key,3]));
+const state = loadState();
+
+renderUI();
+initCanvas();
+updateAll();
+
+function renderUI(){
+  const c = document.getElementById('sliders');
+  c.innerHTML = "";
+  QUESTIONS.forEach(q=>{
+    const row = document.createElement('div'); row.className='slider-row';
+    row.innerHTML = `
+      <div class="slider-label">${q.title}</div>
+      <input type="range" min="1" max="5" step="1" value="${state[q.key]||3}" data-key="${q.key}">
+      <div class="value-pill" id="val-${q.key}">${state[q.key]||3}</div>
+      <div class="slider-minmax"><span>${q.left}</span><span>${q.right}</span></div>
+    `;
+    c.appendChild(row);
+  });
+  c.querySelectorAll('input[type="range"]').forEach(sl=>{
+    sl.addEventListener('input', e=>{
+      const k = e.target.dataset.key;
+      const v = Number(e.target.value);
+      state[k]=v; document.getElementById('val-'+k).textContent=String(v);
+      sparkAtSlider(e.target, v);
+      saveState(); updateAll();
+    });
+    sl.addEventListener('mousedown', ()=>sl.parentElement.style.transform='scale(1.005)');
+    sl.addEventListener('mouseup',   ()=>sl.parentElement.style.transform='scale(1.0)');
+    sl.addEventListener('touchstart',()=>sl.parentElement.style.transform='scale(1.005)');
+    sl.addEventListener('touchend',  ()=>sl.parentElement.style.transform='scale(1.0)');
+  });
+
+  document.querySelectorAll('.preset').forEach(b=>b.addEventListener('click',()=>applyPreset(b.dataset.preset)));
+  document.getElementById('exportJson').onclick = exportJSON;
+  document.getElementById('importJson').onclick = importJSON;
+  document.getElementById('makePdf').onclick = debounce(makePDF, 400, true);
+  document.getElementById('saveServer').onclick = saveToServer;
+}
+
+/* ====== ЛОГИКА РАСЧЁТА СПЕЦИФИКАЦИЙ ====== */
+function getAnswers(){ return Object.fromEntries(QUESTIONS.map(q=>[q.key, state[q.key]||3])); }
+
+function computeSpecs(a){
+  // Длина (мм)
+  let length=406 + 2*(a.loudness-3) + 1*(a.grip-3) + 0.5*(a.balance-3);
+  length = clamp(Math.round(length), 400, 416);
+
+  // Диаметр (мм) и семейство
+  let diameter = 14.4 + 0.35*(a.loudness-3) + 0.4*(a.priority-3);
+  diameter = clamp(round(diameter,2), 14.0, 16.0);
+  let family="5A";
+  if (diameter<=14.15) family="7A";
+  else if (diameter<=14.75) family="5A";
+  else if (diameter<=15.5) family="5B";
+  else family="2B";
+
+  // Масса (г)
+  let mass = 58 + 2*(a.loudness-3) + 2*(a.priority-3) + 3*(diameter-14.4);
+  mass = clamp(round(mass,1), 50, 68);
+
+  // Баланс (мм): -к руке, +к носу
+  let balanceShift = round((a.balance-3)*3,1);
+
+  // Тейпер и шея
+  let taperLen = clamp(Math.round(70 + 10*(a.rebound-3)), 60, 110);
+  let neckDelta = round(0.22*(a.priority-3) - 0.18*(a.rebound-3), 2);
+  if (a.brightness>=4) neckDelta = Math.max(neckDelta,-0.2);
+
+  // Боёк
+  let tipShape="teardrop (средний)", tipMaterial="дерево", tipVolume="средний";
+  if (a.brightness<=2){ tipShape="round/малый teardrop"; tipVolume="малый"; tipMaterial="дерево"; }
+  else if (a.brightness===3){ tipShape="teardrop/acorn"; tipVolume="средний"; tipMaterial="дерево"; }
+  else if (a.brightness===4){ tipShape="teardrop/acorn крупнее"; tipVolume="средне‑крупный"; tipMaterial="дерево"; }
+  else { tipShape="barrel/крупный teardrop"; tipVolume="крупный"; tipMaterial="нейлон допустим"; }
+
+  // Покрытие
+  let finish="сатин";
+  if (a.surface<=2) finish="гладкое (полуглянец)";
+  else if (a.surface===3) finish="сатин/лёгкая цепкость";
+  else finish="мат/макс. цепкость";
+
+  // Груз у хвоста
+  let tailWeight=0;
+  if (a.balance<=2 && a.priority>=3) tailWeight = clamp( (3-a.balance) + (a.priority-3), 0, 3 );
+
+  // Бейджи
+  const badges=[];
+  if (a.priority>=4) badges.push("Плотный удар");
+  if (a.priority<=2) badges.push("Скорость/лёгкость");
+  if (a.rebound>=4)  badges.push("Пружинит");
+  if (a.surface>=4)  badges.push("Хват цепкий");
+  if (a.brightness>=4) badges.push("Райд яркий");
+
+  return { length, diameter, family, mass, balanceShift, taperLen, neckDelta, tipShape, tipMaterial, tipVolume, finish, tailWeight: Math.round(tailWeight), badges };
+}
+
+function updateAll(){
+  const answers = getAnswers();
+  const specs = computeSpecs(answers);
+  renderSummary(specs);
+  updateHash(answers);
+  lab.setTarget(specs);
+}
+
+function renderSummary(specs){
+  const lines = [
+    `Длина: ${specs.length} мм`,
+    `Диаметр в хвате: ${specs.diameter} мм (${specs.family})`,
+    `Масса (цель): ${specs.mass} г`,
+    `Баланс: ${specs.balanceShift>0?('к носу +' + specs.balanceShift): specs.balanceShift<0?('к руке ' + specs.balanceShift):'нейтрально'} мм`,
+    `Тейпер: длина ~${specs.taperLen} мм; шея ${specs.neckDelta>0?('толще +' + specs.neckDelta + ' мм'): specs.neckDelta<0?('тоньше ' + specs.neckDelta + ' мм'):'как референс'}`,
+    `Боёк: ${specs.tipShape}, объём ${specs.tipVolume}, материал: ${specs.tipMaterial}`,
+    `Покрытие: ${specs.finish}`,
+    `Опция стабилизации: груз у ближнего конца ${specs.tailWeight} г`
+  ];
+  const s = document.getElementById('summary');
+  s.innerHTML = lines.map(t=>`<div>• ${t}</div>`).join('');
+  const b = document.getElementById('badges');
+  b.innerHTML = "";
+  specs.badges.forEach(x=>{
+    const span = document.createElement('span'); span.className='tag'; span.textContent=x; b.appendChild(span);
+  });
+}
+
+/* ====== Пресеты ====== */
+function applyPreset(name){
+  const presets = {
+    jazz: { loudness:2, grip:3, balance:2, priority:2, rebound:4, brightness:3, surface:3 },
+    pop:  { loudness:3, grip:3, balance:3, priority:3, rebound:3, brightness:4, surface:3 },
+    rock: { loudness:4, grip:3, balance:3, priority:4, rebound:3, brightness:4, surface:3 },
+    metal:{ loudness:5, grip:4, balance:4, priority:5, rebound:2, brightness:5, surface:4 }
+  };
+  const p = presets[name]; if(!p) return;
+  Object.assign(state, p);
+  document.querySelectorAll('#sliders input[type="range"]').forEach(sl=>{
+    const k=sl.dataset.key; sl.value = state[k]; const v = document.getElementById('val-'+k); if(v) v.textContent=String(state[k]);
+  });
+  saveState(); updateAll(); toast('Пресет: '+name.toUpperCase());
+}
+
+/* ====== Хранение и шаринг ====== */
+function saveState(){ localStorage.setItem('stickFeelState7', JSON.stringify(state)); }
+function loadState(){
+  try{
+    if(location.hash.length>1){
+      const obj = JSON.parse(atob(decodeURIComponent(location.hash.slice(1))));
+      return QUESTIONS.reduce((acc,q)=>{ acc[q.key] = clamp(Number(obj[q.key]||3),1,5); return acc; },{});
+    }
+  }catch(e){}
+  try{
+    const s = JSON.parse(localStorage.getItem('stickFeelState7')||'{}');
+    return QUESTIONS.reduce((acc,q)=>{ acc[q.key] = clamp(Number(s[q.key]||3),1,5); return acc; },{});
+  }catch(e){}
+  return {...DEFAULTS};
+}
+function updateHash(answers){
+  const data = {}; QUESTIONS.forEach(q=>data[q.key]=answers[q.key]);
+  history.replaceState(null, '', '#'+encodeURIComponent(btoa(JSON.stringify(data))));
+}
+
+/* ====== Экспорт/импорт/PDF/сервер ====== */
+function exportJSON(){
+  const answers = getAnswers();
+  const specs = computeSpecs(answers);
+  const payload = { answers, specs, at: new Date().toISOString() };
+  const blob = new Blob([JSON.stringify(payload,null,2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download='stick-feel-card.json'; a.click(); URL.revokeObjectURL(url);
+  toast('Экспортирован JSON');
+}
+function importJSON(){
+  const input=document.createElement('input'); input.type='file'; input.accept='.json,application/json';
+  input.onchange = e=>{
+    const f=e.target.files[0]; if(!f) return;
+    const r=new FileReader();
+    r.onload=()=>{
+      try{
+        const obj=JSON.parse(r.result);
+        if(!obj.answers) throw new Error('Нет поля answers');
+        QUESTIONS.forEach(q=> state[q.key]= clamp(Number(obj.answers[q.key]||3),1,5));
+        renderUI(); updateAll(); toast('Импорт успешно');
+      }catch(err){ alert('Ошибка импорта: '+err.message); }
+    };
+    r.readAsText(f);
+  };
+  input.click();
+}
+async function makePDF(){
+  const { jsPDF } = window.jspdf;
+  const node = document.querySelector('.grid');
+  const canvas = await html2canvas(node, { backgroundColor:'#0b1122', scale:2, useCORS:true });
+  const img = canvas.toDataURL('image/png');
+  const pdf = new jsPDF({ unit:'mm', format:'a4', orientation:'portrait' });
+  const pageW = 210, pageH = 297;
+  const imgW = pageW-20, imgH = imgW * (canvas.height/canvas.width);
+  pdf.addImage(img, 'PNG', 10, 10, imgW, Math.min(imgH, pageH-20), undefined, 'FAST');
+  pdf.save('stick-specs.pdf');
+  toast('PDF создан');
+}
+async function saveToServer(){
+  const answers = getAnswers();
+  const specs = computeSpecs(answers);
+  setStatus('Сохранение…');
+  try{
+    const res = await fetch('/api/submissions', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ answers, specs })
+    });
+    const data = await res.json();
+    if(!res.ok || !data.ok) throw new Error(data.error||'Save failed');
+    toast('Заявка отправлена (id: '+data.id+')');
+    setStatus('Сохранено', 'good');
+    confetti();
+  }catch(e){
+    setStatus('Ошибка сохранения', 'err');
+    alert('Не удалось сохранить: '+e.message+'\nПодсказка: запустите сервер (cd server && npm i && npm run dev).');
+  }finally{
+    setTimeout(()=>setStatus('Готово'), 1500);
+  }
+}
+
+/* ====== Утилиты и статус ====== */
+function clamp(n,min,max){ return Math.min(max, Math.max(min,n)); }
+function round(n,dec=1){ const p=Math.pow(10,dec); return Math.round(n*p)/p; }
+function debounce(fn, wait=200, imm=false){
+  let t; return function(...args){
+    const later=()=>{t=null; if(!imm) fn.apply(this,args);};
+    const callNow=imm && !t;
+    clearTimeout(t); t=setTimeout(later,wait);
+    if(callNow) fn.apply(this,args);
+  };
+}
+function setStatus(text, type){
+  const el = document.getElementById('status');
+  el.textContent = text;
+  el.className = 'badge';
+  if(type==='good') el.classList.add('good');
+  if(type==='err'){ el.classList.remove('good'); el.classList.add('warn'); }
+}
+function toast(msg){
+  const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'), 1800);
+}
+
+/* ====== Частицы и эффекты ====== */
+const particleColors = ['126,249,198','107,184,255','255,184,107'];
+let particles = [];
+function sparkAtSlider(slider, value){
+  const rect = slider.getBoundingClientRect();
+  const x = rect.left + (rect.width * (value-1)/4);
+  const y = rect.top + rect.height/2 + window.scrollY;
+  spawnParticles(x, y, 8, 20, 60);
+}
+function confetti(){
+  const rect = labCanvas.getBoundingClientRect();
+  const x0 = rect.left + rect.width/2, y0 = rect.top + 40 + window.scrollY;
+  spawnParticles(x0, y0, 60, 30, 100, true);
+}
+function spawnParticles(x,y,count=8, vmin=20, vmax=60, wide=false){
+  for(let i=0;i<count;i++){
+    particles.push({
+      x, y,
+      a: wide ? (Math.random()*Math.PI) + Math.PI : Math.random()*Math.PI*2,
+      v: vmin + Math.random()*(vmax-vmin),
+      r: 2+Math.random()*3,
+      t: 0,
+      c: particleColors[(Math.random()*particleColors.length)|0]
+    });
+  }
+}
+
+/* ====== Canvas: StickLab ====== */
+let labCanvas, labCtx, DPR=1;
+const lab = (function(){
+  let current = { length:406, diameter:14.4, taperLen:80, tip:12, balanceShift:0 };
+  let target  = { length:406, diameter:14.4, taperLen:80, tip:12, balanceShift:0 };
+
+  function setTarget(specs){
+    target.length = specs.length;
+    target.diameter = specs.diameter;
+    target.taperLen = specs.taperLen;
+    target.tip = tipToPx(specs.tipVolume);
+    target.balanceShift = specs.balanceShift;
+  }
+  function tipToPx(vol){ return vol.includes('круп')?16:vol.includes('мал')?9:12; }
+  function lerp(a,b,t){ return a+(b-a)*t; }
+
+  function draw(){
+    if(!labCanvas || !labCtx) return requestAnimationFrame(draw);
+    const W = labCanvas.clientWidth, H = labCanvas.clientHeight;
+    labCtx.clearRect(0,0,W,H);
+
+    // интерполяция к целям
+    current.length = lerp(current.length, target.length, .12);
+    current.diameter = lerp(current.diameter, target.diameter, .15);
+    current.taperLen = lerp(current.taperLen, target.taperLen, .12);
+    current.tip = lerp(current.tip, target.tip, .15);
+    current.balanceShift = lerp(current.balanceShift, target.balanceShift, .1);
+
+    // фон-глоу
+    const grd = labCtx.createLinearGradient(0,0,W,H);
+    grd.addColorStop(0,'rgba(126,249,198,0.05)');
+    grd.addColorStop(1,'rgba(107,184,255,0.05)');
+    labCtx.fillStyle = grd; labCtx.fillRect(0,0,W,H);
+
+    // геометрия
+    const pxPerMM = 0.8;
+    const stickLenPx = current.length * pxPerMM;
+    const baseY = Math.floor(H/2);
+    const centerX = Math.floor(W/2);
+    const r = current.diameter * 1.15;
+    const tipR = current.tip;
+    const taper = current.taperLen * 0.7;
+    const rot = current.balanceShift * 0.0023;
+
+    labCtx.save();
+    labCtx.translate(centerX, baseY);
+    labCtx.rotate(rot);
+
+    const half = stickLenPx/2;
+    const tailX = -half;
+    const tipX  = half;
+
+    // тень
+    labCtx.save();
+    labCtx.scale(1,0.22);
+    labCtx.beginPath();
+    labCtx.arc(0, 12, stickLenPx*0.44, 0, Math.PI*2);
+    labCtx.fillStyle='rgba(0,0,0,0.35)';
+    labCtx.fill();
+    labCtx.restore();
+
+    // ствол
+    labCtx.lineJoin='round'; labCtx.lineCap='round';
+    labCtx.beginPath();
+    labCtx.moveTo(tailX, 0);
+    labCtx.lineTo(tailX + (stickLenPx - taper - 26), 0);
+    labCtx.strokeStyle='rgba(200,230,255,0.9)';
+    labCtx.lineWidth = r;
+    labCtx.stroke();
+
+    // тейпер/шея
+    const startTaper = tailX + (stickLenPx - taper - 26);
+    const neckWidth = Math.max(4, r*0.55);
+    labCtx.beginPath();
+    labCtx.moveTo(startTaper, 0);
+    labCtx.lineTo(startTaper + taper, 0);
+    labCtx.strokeStyle='rgba(200,230,255,0.95)';
+    labCtx.lineWidth = neckWidth;
+    labCtx.stroke();
+
+    // боёк
+    labCtx.beginPath();
+    labCtx.moveTo(tipX-22,0);
+    labCtx.lineTo(tipX-6,0);
+    labCtx.strokeStyle='rgba(220,255,230,1)';
+    labCtx.lineWidth = tipR*0.9;
+    labCtx.stroke();
+
+    // блик
+    labCtx.beginPath();
+    labCtx.moveTo(tailX+10, -r/3);
+    labCtx.lineTo(tipX-8, -neckWidth/2);
+    labCtx.strokeStyle='rgba(126,249,198,0.25)';
+    labCtx.lineWidth=2;
+    labCtx.stroke();
+
+    labCtx.restore();
+
+    // частицы
+    for(let i=particles.length-1;i>=0;i--){
+      const p = particles[i];
+      p.t += 0.02;
+      const tt = 1 - Math.pow(1-p.t,3);
+      const x = p.x + Math.cos(p.a)*p.v*tt;
+      const y = p.y + Math.sin(p.a)*p.v*tt + tt*10;
+      const alpha = 1-tt;
+      labCtx.beginPath();
+      labCtx.arc(x - labCanvas.getBoundingClientRect().left, y - labCanvas.getBoundingClientRect().top, p.r*(1+tt*0.5), 0, Math.PI*2);
+      labCtx.fillStyle = `rgba(${p.c},${alpha})`;
+      labCtx.fill();
+      if(p.t>=1) particles.splice(i,1);
+    }
+
+    requestAnimationFrame(draw);
+  }
+
+  requestAnimationFrame(draw);
+  return { setTarget };
+})();
+
+function initCanvas(){
+  labCanvas = document.getElementById('lab');
+  labCtx = labCanvas.getContext('2d', { alpha:true });
+  resizeCanvas();
+  window.addEventListener('resize', debounce(resizeCanvas, 120));
+}
+function resizeCanvas(){
+  const dpr = Math.max(1, Math.min(2, window.devicePixelRatio||1));
+  DPR = dpr;
+  const rect = labCanvas.getBoundingClientRect();
+  // Если высота не задана стилем, зададим дефолт
+  if(rect.height < 200){ labCanvas.style.height = '380px'; }
+  const rect2 = labCanvas.getBoundingClientRect();
+  labCanvas.width = Math.floor(rect2.width * dpr);
+  labCanvas.height = Math.floor(rect2.height * dpr);
+  labCtx.setTransform(dpr,0,0,dpr,0,0);
+}
+
+/* ====== Инициализация ====== */
+toast('Добро пожаловать! Перемещайте слайдеры.');
+setStatus('Готово');
+</script>
+</body>
+</html>
